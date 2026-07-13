@@ -20,3 +20,13 @@ services:
       - '@file_url_generator'
     tags:
       - { name: drush.command }
+
+  csc_admin_pagecheck.commands:
+    class: Drupal\csc_admin\Commands\CscPageCheckCommands
+    arguments:
+      - '@entity_type.manager'
+      - '@database'
+      - '@http_client'
+      - '@request_stack'
+    tags:
+      - { name: drush.command }
