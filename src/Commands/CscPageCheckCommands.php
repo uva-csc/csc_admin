@@ -7,6 +7,7 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Session\AnonymousUserSession;
 use Drush\Commands\DrushCommands;
 use GuzzleHttp\ClientInterface;
+use Symfony\Component\Console\Helper\ProgressBar;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
 
@@ -40,6 +41,20 @@ class CscPageCheckCommands extends DrushCommands {
    * A themed page smaller than this is almost certainly broken/empty.
    */
   const MIN_RESPONSE_BYTES = 500;
+
+  /**
+   * Landing pages for each top nav item — checked explicitly since they
+   * aren't necessarily the most-recently-changed node/view of their type.
+   */
+  const TOP_NAV_PATHS = [
+    '/commons',
+    '/events',
+    '/conferences',
+    '/research',
+    '/students',
+    '/about',
+    '/contact',
+  ];
 
   protected EntityTypeManagerInterface $entityTypeManager;
   protected Connection $database;
@@ -81,6 +96,19 @@ class CscPageCheckCommands extends DrushCommands {
    */
   public function pageCheck(array $options = ['base-url' => NULL, 'recurring-events' => 3]) {
     $base_url = $options['base-url'] ?: $this->getDefaultBaseUrl();
+
+    // The node/event/view paths below are discovered by querying whichever
+    // database this command is connected to. If --base-url points at a
+    // different environment than the one this command is running against,
+    // you'll be testing that environment's content against this one's
+    // URLs — any content that only exists on one side will show up as a
+    // false failure. Run this command on each environment separately
+    // (e.g. via its own drush alias/SSH session) rather than relying on
+    // --base-url to reach across environments.
+    if (rtrim($base_url, '/') !== rtrim($this->getDefaultBaseUrl(), '/')) {
+      $this->io()->warning("Testing $base_url using content discovered from this site's own database. Pages that exist on one environment but not the other will show up as false failures — run this command on each environment separately for a reliable check.");
+    }
+
     $checks = $this->buildChecklist((int) $options['recurring-events']);
 
     if (empty($checks)) {
@@ -91,7 +119,13 @@ class CscPageCheckCommands extends DrushCommands {
     $rows = [];
     $failures = 0;
 
+    $progress = new ProgressBar($this->output(), count($checks));
+    $progress->setFormat(' %current%/%max% pages checked -- %message%');
+    $progress->setMessage('starting...');
+    $progress->start();
+
     foreach ($checks as $check) {
+      $progress->setMessage($check['label']);
       $url = rtrim($base_url, '/') . $check['path'];
       [$status, $note, $ms] = $this->fetch($url);
       $ok = $note === 'OK';
@@ -105,7 +139,12 @@ class CscPageCheckCommands extends DrushCommands {
         $ms === NULL ? '-' : "{$ms} ms",
         $note,
       ];
+      $progress->advance();
     }
+
+    $progress->finish();
+    $this->output()->writeln('');
+    $this->output()->writeln('');
 
     $this->io()->table(['', 'Check', 'Path', 'Status', 'Time', 'Notes'], $rows);
 
@@ -133,6 +172,10 @@ class CscPageCheckCommands extends DrushCommands {
     };
 
     $add('Front page', '/');
+
+    foreach (self::TOP_NAV_PATHS as $path) {
+      $add("Top nav: {$path}", $path);
+    }
 
     foreach ($this->getLatestNodePerBundle() as $bundle => $node) {
       $add("Node ({$bundle}): {$node->label()}", $node->toUrl()->toString());
@@ -231,10 +274,11 @@ class CscPageCheckCommands extends DrushCommands {
         }
         $path = $display['display_options']['path'] ?? NULL;
         // Paths with a % argument segment can't be resolved generically,
-        // and admin paths (e.g. the media library widget) are gated by
+        // admin paths (e.g. the media library widget) are gated by
         // route-level access that the view's own access plugin doesn't
-        // reflect, so they're not useful anonymous smoke-test targets.
-        if (!$path || str_contains($path, '%') || str_starts_with($path, 'admin/')) {
+        // reflect, and "-old" displays are deprecated leftovers that
+        // aren't worth checking.
+        if (!$path || str_contains($path, '%') || str_starts_with($path, 'admin/') || str_ends_with($path, '-old')) {
           continue;
         }
         // Skip anything else an anonymous visitor couldn't reach anyway
