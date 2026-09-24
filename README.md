@@ -1,6 +1,6 @@
 # csc_admin
 
-A module to add some useful drush commands for csc site.
+A module to add some useful drush commands for csc site. This module is deprecated. See CSC Suite.
 Author: Than Grove
 Date: Sept 30, 2025
 
